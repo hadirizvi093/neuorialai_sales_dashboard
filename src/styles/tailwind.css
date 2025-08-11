@@ -1,0 +1,108 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400&display=swap');
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* Core Colors */
+    --color-background: #FAFBFC; /* warm white */
+    --color-foreground: #2C3E50; /* dark slate */
+    --color-border: #E8ECEF; /* light gray */
+    --color-input: #FFFFFF; /* pure white */
+    --color-ring: #4A90A4; /* professional teal */
+    
+    /* Card Colors */
+    --color-card: #FFFFFF; /* pure white */
+    --color-card-foreground: #2C3E50; /* dark slate */
+    
+    /* Popover Colors */
+    --color-popover: #FFFFFF; /* pure white */
+    --color-popover-foreground: #2C3E50; /* dark slate */
+    
+    /* Muted Colors */
+    --color-muted: #F8F9FA; /* light gray */
+    --color-muted-foreground: #7F8C8D; /* medium gray */
+    
+    /* Primary Colors */
+    --color-primary: #1E3A5F; /* deep navy */
+    --color-primary-foreground: #FFFFFF; /* white */
+    
+    /* Secondary Colors */
+    --color-secondary: #4A90A4; /* professional teal */
+    --color-secondary-foreground: #FFFFFF; /* white */
+    
+    /* Destructive Colors */
+    --color-destructive: #E74C3C; /* controlled red */
+    --color-destructive-foreground: #FFFFFF; /* white */
+    
+    /* Accent Colors */
+    --color-accent: #2ECC71; /* success green */
+    --color-accent-foreground: #FFFFFF; /* white */
+    
+    /* Success Colors */
+    --color-success: #27AE60; /* darker green */
+    --color-success-foreground: #FFFFFF; /* white */
+    
+    /* Warning Colors */
+    --color-warning: #F39C12; /* professional orange */
+    --color-warning-foreground: #FFFFFF; /* white */
+    
+    /* Error Colors */
+    --color-error: #E74C3C; /* controlled red */
+    --color-error-foreground: #FFFFFF; /* white */
+    
+    /* Shadow Variables */
+    --shadow-card: 0 2px 4px rgba(30, 58, 95, 0.1);
+    --shadow-modal: 0 4px 8px rgba(30, 58, 95, 0.15);
+    
+    /* Border Radius */
+    --radius: 0.5rem;
+  }
+  
+  * {
+    @apply border-border;
+  }
+  
+  body {
+    @apply bg-background text-foreground;
+    font-feature-settings: "rlig" 1, "calt" 1;
+  }
+  
+  /* Typography */
+  h1, h2, h3, h4, h5, h6 {
+    font-family: 'Inter', sans-serif;
+  }
+  
+  body, p, span, div {
+    font-family: 'Inter', sans-serif;
+  }
+  
+  .font-mono {
+    font-family: 'JetBrains Mono', monospace;
+  }
+  
+  /* Custom animations for real-time indicators */
+  @keyframes pulse-gentle {
+    0%, 100% { opacity: 0.6; }
+    50% { opacity: 1.0; }
+  }
+  
+  .animate-pulse-gentle {
+    animation: pulse-gentle 2s ease-in-out infinite;
+  }
+  
+  /* Ambient data visualization gradients */
+  .bg-ambient-positive {
+    background: linear-gradient(135deg, rgba(46, 204, 113, 0.05) 0%, rgba(39, 174, 96, 0.02) 100%);
+  }
+  
+  .bg-ambient-neutral {
+    background: linear-gradient(135deg, rgba(74, 144, 164, 0.05) 0%, rgba(30, 58, 95, 0.02) 100%);
+  }
+  
+  .bg-ambient-warning {
+    background: linear-gradient(135deg, rgba(243, 156, 18, 0.05) 0%, rgba(230, 126, 34, 0.02) 100%);
+  }
+}

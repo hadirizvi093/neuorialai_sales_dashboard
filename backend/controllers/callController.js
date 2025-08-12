@@ -2,6 +2,7 @@ const Call = require('../models/Call');
 const Lead = require('../models/Lead');
 const logger = require('../utils/logger');
 const twilioService = require('../services/twilioService');
+const realtimeCallerService = require('../services/realtimeCallerService');
 const aiService = require('../services/aiService');
 
 // @desc    Get all calls with filtering and pagination
@@ -74,33 +75,58 @@ const getCalls = async (req, res) => {
   }
 };
 
-// @desc    Get active calls
+// @desc    Get active calls with real-time metrics
 // @route   GET /api/calls/active
 // @access  Private
 const getActiveCalls = async (req, res) => {
   try {
+    // Get active calls from database
     const activeCalls = await Call.getActiveCalls();
 
-    // Transform for real-time dashboard
-    const transformedCalls = activeCalls.map(call => ({
-      id: call._id,
-      prospectName: call.leadId?.name,
-      company: call.leadId?.company,
-      phoneNumber: call.leadId?.phone,
-      status: call.status,
-      duration: call.duration,
-      durationSeconds: call.duration,
-      qualificationScore: call.qualificationData?.score || 0,
-      startTime: call.startTime,
-      currentPhase: call.status,
-      sentimentScore: call.sentiment?.score || 0,
-      connectionQuality: 'good', // This would come from Twilio
-      canTransfer: true
-    }));
+    // Get real-time session data
+    const realtimeActiveCalls = realtimeCallerService.getAllActiveCalls();
+    const realtimeCallMap = new Map(
+      realtimeActiveCalls.map(call => [call.callId, call])
+    );
+
+    // Transform for real-time dashboard with performance metrics
+    const transformedCalls = activeCalls.map(call => {
+      const realtimeSession = realtimeCallMap.get(call._id.toString());
+      const callMetrics = realtimeCallerService.getCallMetrics(call._id);
+      
+      return {
+        id: call._id,
+        prospectName: call.leadId?.name,
+        company: call.leadId?.company,
+        phoneNumber: call.leadId?.phone,
+        status: call.status,
+        duration: call.duration,
+        durationSeconds: call.duration,
+        qualificationScore: call.qualificationData?.score || 0,
+        startTime: call.startTime,
+        currentPhase: call.status,
+        sentimentScore: call.sentiment?.score || 0,
+        connectionQuality: 'good', // This would come from Twilio
+        canTransfer: true,
+        
+        // Real-time session data
+        isListening: realtimeSession?.isListening || false,
+        isSpeaking: realtimeSession?.isSpeaking || false,
+        interruptionCount: realtimeSession?.interruptionCount || 0,
+        
+        // Performance metrics
+        averageResponseTime: callMetrics?.averageResponseTime || 0,
+        under500msPercentage: callMetrics?.under500msResponses && callMetrics?.messagesProcessed 
+          ? (callMetrics.under500msResponses / callMetrics.messagesProcessed) * 100 
+          : 0,
+        messagesProcessed: callMetrics?.messagesProcessed || 0
+      };
+    });
 
     res.status(200).json({
       success: true,
-      data: transformedCalls
+      data: transformedCalls,
+      globalMetrics: realtimeCallerService.getGlobalPerformanceStats()
     });
   } catch (error) {
     logger.error('Get active calls error:', error);
@@ -111,7 +137,7 @@ const getActiveCalls = async (req, res) => {
   }
 };
 
-// @desc    Get call analytics
+// @desc    Get call analytics with performance metrics
 // @route   GET /api/calls/analytics
 // @access  Private
 const getCallAnalytics = async (req, res) => {
@@ -135,7 +161,7 @@ const getCallAnalytics = async (req, res) => {
       };
     }
 
-    // Aggregate call analytics
+    // Aggregate call analytics with real-time performance metrics
     const analytics = await Call.aggregate([
       { $match: dateFilter },
       {
@@ -147,7 +173,11 @@ const getCallAnalytics = async (req, res) => {
           averageDuration: { $avg: '$duration' },
           totalDuration: { $sum: '$duration' },
           averageScore: { $avg: '$qualificationData.score' },
-          totalCost: { $sum: '$cost' }
+          totalCost: { $sum: '$cost' },
+          
+          // Count calls with conversations (real-time enabled)
+          conversationalCalls: { $sum: { $cond: [{ $gt: [{ $size: '$conversation' }, 0] }, 1, 0] } },
+          averageConversationLength: { $avg: { $size: '$conversation' } }
         }
       }
     ]);
@@ -159,17 +189,26 @@ const getCallAnalytics = async (req, res) => {
       averageDuration: 0,
       totalDuration: 0,
       averageScore: 0,
-      totalCost: 0
+      totalCost: 0,
+      conversationalCalls: 0,
+      averageConversationLength: 0
     };
 
     // Calculate rates
     result.completionRate = result.totalCalls > 0 ? (result.completedCalls / result.totalCalls) * 100 : 0;
     result.qualificationRate = result.completedCalls > 0 ? (result.qualifiedCalls / result.completedCalls) * 100 : 0;
     result.costPerCall = result.totalCalls > 0 ? result.totalCost / result.totalCalls : 0;
+    result.conversationalRate = result.totalCalls > 0 ? (result.conversationalCalls / result.totalCalls) * 100 : 0;
 
+    // Add real-time performance stats
+    const globalPerformance = realtimeCallerService.getGlobalPerformanceStats();
+    
     res.status(200).json({
       success: true,
-      data: { analytics: result }
+      data: { 
+        analytics: result,
+        realtimePerformance: globalPerformance
+      }
     });
   } catch (error) {
     logger.error('Get call analytics error:', error);
@@ -180,7 +219,7 @@ const getCallAnalytics = async (req, res) => {
   }
 };
 
-// @desc    Get single call
+// @desc    Get single call with real-time data
 // @route   GET /api/calls/:id
 // @access  Private
 const getCall = async (req, res) => {
@@ -196,9 +235,24 @@ const getCall = async (req, res) => {
       });
     }
 
+    // Enhance with real-time data if call is active
+    const callSession = realtimeCallerService.activeCalls.get(req.params.id);
+    const callMetrics = realtimeCallerService.getCallMetrics(req.params.id);
+    
+    const enhancedCall = {
+      ...call.toObject(),
+      realtimeData: callSession ? {
+        isListening: callSession.isListening,
+        isSpeaking: callSession.isSpeaking,
+        interruptionCount: callSession.interruptionCount,
+        lastActivity: callSession.lastActivity,
+        metrics: callMetrics
+      } : null
+    };
+
     res.status(200).json({
       success: true,
-      data: { call }
+      data: { call: enhancedCall }
     });
   } catch (error) {
     logger.error('Get call error:', error);
@@ -209,7 +263,7 @@ const getCall = async (req, res) => {
   }
 };
 
-// @desc    Get call transcript
+// @desc    Get call transcript with real-time updates
 // @route   GET /api/calls/:id/transcript
 // @access  Private
 const getCallTranscript = async (req, res) => {
@@ -227,7 +281,8 @@ const getCallTranscript = async (req, res) => {
       success: true,
       data: { 
         transcript: call.conversation,
-        callId: call._id
+        callId: call._id,
+        lastUpdated: call.updatedAt
       }
     });
   } catch (error) {
@@ -239,7 +294,7 @@ const getCallTranscript = async (req, res) => {
   }
 };
 
-// @desc    Initiate a new call
+// @desc    Initiate a new call with real-time setup
 // @route   POST /api/calls/initiate
 // @access  Private
 const initiateCall = async (req, res) => {
@@ -258,6 +313,15 @@ const initiateCall = async (req, res) => {
     // Use lead's phone number if not provided
     const targetPhone = phoneNumber || lead.phone;
 
+    // Validate phone number
+    const phoneValidation = await twilioService.validatePhoneNumber(targetPhone);
+    if (!phoneValidation.valid) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid phone number: ${phoneValidation.error}`
+      });
+    }
+
     // Create call record
     const call = await Call.create({
       leadId: lead._id,
@@ -265,8 +329,12 @@ const initiateCall = async (req, res) => {
       status: 'initiated'
     });
 
-    // Initiate Twilio call
-    const twilioCall = await twilioService.initiateCall(targetPhone, call._id);
+    logger.info(`Initiating real-time call for lead ${lead.name} by ${req.user.email}`);
+
+    // Initiate Twilio call with optimized settings
+    const twilioCall = await twilioService.initiateCall(targetPhone, call._id, {
+      // Additional options for real-time optimization can be added here
+    });
     
     // Update call with Twilio SID
     call.twilioCallSid = twilioCall.sid;
@@ -286,10 +354,11 @@ const initiateCall = async (req, res) => {
       phoneNumber: targetPhone,
       status: call.status,
       qualificationScore: 0,
-      startTime: call.startTime
+      startTime: call.startTime,
+      twilioCallSid: twilioCall.sid
     });
 
-    logger.info(`Call initiated for lead ${lead.name} by ${req.user.email}`);
+    logger.info(`Real-time call initiated: ${call._id} -> Twilio SID: ${twilioCall.sid}`);
 
     res.status(201).json({
       success: true,
@@ -300,7 +369,8 @@ const initiateCall = async (req, res) => {
           twilioCallSid: call.twilioCallSid,
           status: call.status,
           leadId: lead._id,
-          leadName: lead.name
+          leadName: lead.name,
+          phoneNumber: targetPhone
         }
       }
     });
@@ -314,7 +384,7 @@ const initiateCall = async (req, res) => {
   }
 };
 
-// @desc    End an active call
+// @desc    End an active call with real-time cleanup
 // @route   POST /api/calls/:id/end
 // @access  Private
 const endCall = async (req, res) => {
@@ -333,22 +403,32 @@ const endCall = async (req, res) => {
       await twilioService.endCall(call.twilioCallSid);
     }
 
+    // End real-time session
+    await realtimeCallerService.endCall(call._id, 'user_ended');
+
     // Update call record
     await call.endCall();
+
+    // Get final metrics
+    const finalMetrics = realtimeCallerService.getCallMetrics(call._id);
 
     // Emit real-time update
     req.io.emit('call:ended', {
       callId: call._id,
       duration: call.duration,
-      outcome: call.outcome
+      outcome: call.outcome,
+      finalMetrics
     });
 
-    logger.info(`Call ended: ${call._id} by ${req.user.email}`);
+    logger.info(`Call ended: ${call._id} by ${req.user.email} with metrics:`, finalMetrics);
 
     res.status(200).json({
       success: true,
       message: 'Call ended successfully',
-      data: { call }
+      data: { 
+        call,
+        metrics: finalMetrics
+      }
     });
   } catch (error) {
     logger.error('End call error:', error);
@@ -454,6 +534,54 @@ const updateQualification = async (req, res) => {
   }
 };
 
+// @desc    Get real-time call performance metrics
+// @route   GET /api/calls/:id/metrics
+// @access  Private
+const getCallMetrics = async (req, res) => {
+  try {
+    const callId = req.params.id;
+    const metrics = realtimeCallerService.getCallMetrics(callId);
+    
+    if (!metrics) {
+      return res.status(404).json({
+        success: false,
+        message: 'Call metrics not found (call may not be active)'
+      });
+    }
+
+    res.status(200).json({
+      success: true,
+      data: { metrics }
+    });
+  } catch (error) {
+    logger.error('Get call metrics error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to fetch call metrics'
+    });
+  }
+};
+
+// @desc    Get global performance statistics
+// @route   GET /api/calls/performance/global
+// @access  Private
+const getGlobalPerformance = async (req, res) => {
+  try {
+    const stats = realtimeCallerService.getGlobalPerformanceStats();
+    
+    res.status(200).json({
+      success: true,
+      data: { performance: stats }
+    });
+  } catch (error) {
+    logger.error('Get global performance error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to fetch global performance stats'
+    });
+  }
+};
+
 // @desc    Delete call record
 // @route   DELETE /api/calls/:id
 // @access  Private (Admin only)
@@ -466,6 +594,11 @@ const deleteCall = async (req, res) => {
         success: false,
         message: 'Call not found'
       });
+    }
+
+    // Clean up real-time session if active
+    if (realtimeCallerService.activeCalls.has(req.params.id)) {
+      await realtimeCallerService.endCall(req.params.id, 'deleted');
     }
 
     // Remove call from lead's call history
@@ -499,5 +632,7 @@ module.exports = {
   endCall,
   updateCallNotes,
   updateQualification,
+  getCallMetrics,
+  getGlobalPerformance,
   deleteCall
 };

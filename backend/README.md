@@ -1,31 +1,43 @@
-# Neuorial Backend API
+# Neuorial Real-time Conversational AI Backend
 
-A comprehensive Node.js backend for the Neuorial AI-powered cold calling dashboard.
+A high-performance Node.js backend for AI-powered cold calling with real-time conversation capabilities, targeting **500ms response times** for human-like interactions.
 
-## 🚀 Features
+## 🚀 Key Features
 
-- **User Authentication & Authorization** - JWT-based auth with role-based access control
-- **Lead Management System** - Complete CRUD operations with advanced filtering
-- **Twilio Integration** - Programmatic calling with real-time webhooks
-- **Azure OpenAI Integration** - GPT-4 powered conversational AI
-- **Azure Speech Services** - Text-to-speech and speech-to-text
-- **Real-time Updates** - Socket.IO for live dashboard updates
-- **Data Export** - CSV and Excel export functionality
-- **Comprehensive Logging** - Winston-based logging system
-- **Rate Limiting** - Protection against API abuse
-- **Input Validation** - Joi and express-validator for data validation
+- **Real-time Conversational AI** - GPT-4o mini powered conversations with streaming responses
+- **Ultra-low Latency** - 500ms target response time from speech to speech
+- **Advanced Speech Processing** - OpenAI Whisper (STT) + ElevenLabs (TTS)
+- **Interruption Handling** - Natural conversation flow with human-like interruptions
+- **Performance Monitoring** - Real-time metrics and performance tracking
+- **Scalable Architecture** - Event-driven design for multiple concurrent calls
+
+## 🏗️ Architecture Overview
+
+### Core Services
+- **Real-time Caller Service** - Orchestrates the entire conversation flow
+- **AI Service** - GPT-4o mini integration with streaming responses
+- **Speech-to-Text Service** - OpenAI Whisper for accurate transcription
+- **ElevenLabs Service** - High-quality, low-latency text-to-speech
+- **Twilio Service** - Voice communication infrastructure
+
+### Performance Targets
+- **Total Response Time**: ≤ 500ms (speech-to-speech)
+- **AI Response**: ≤ 200ms (first chunk)
+- **TTS Generation**: ≤ 150ms
+- **STT Processing**: ≤ 150ms
 
 ## 📋 Prerequisites
 
 - Node.js (v16.0.0 or higher)
 - MongoDB (v4.4 or higher)
-- Twilio Account with phone number
-- Azure OpenAI Service deployment
-- Azure Speech Services subscription
+- **API Keys Required:**
+  - OpenAI API key (for GPT-4o mini + Whisper)
+  - ElevenLabs API key (for TTS)
+  - Twilio Account (SID, Auth Token, Phone Number)
 
-## 🛠️ Installation
+## 🛠️ Installation & Setup
 
-1. **Clone and setup:**
+1. **Install Dependencies:**
    ```bash
    cd backend
    npm install
@@ -35,273 +47,216 @@ A comprehensive Node.js backend for the Neuorial AI-powered cold calling dashboa
    ```bash
    cp .env.example .env
    ```
-   
-   Edit `.env` with your actual credentials:
+
+3. **Configure API Keys in `.env`:**
    ```env
-   # Database
-   MONGODB_URI=mongodb://localhost:27017/neuorial
-   
-   # JWT
-   JWT_SECRET=your-super-secret-jwt-key-here
-   
-   # Twilio
+   # OpenAI Configuration (GPT-4o mini + Whisper)
+   OPENAI_API_KEY=sk-your-openai-api-key-here
+
+   # ElevenLabs Configuration (TTS)
+   ELEVENLABS_API_KEY=your-elevenlabs-api-key-here
+   ELEVENLABS_VOICE_ID=EXAVITQu4vr4xnSDxMaL
+
+   # Twilio Configuration (Voice calls)
    TWILIO_ACCOUNT_SID=your-twilio-account-sid
    TWILIO_AUTH_TOKEN=your-twilio-auth-token
    TWILIO_PHONE_NUMBER=+1234567890
-   
-   # Azure OpenAI
-   AZURE_OPENAI_ENDPOINT=https://your-resource.openai.azure.com/
-   AZURE_OPENAI_API_KEY=your-azure-openai-api-key
-   AZURE_OPENAI_DEPLOYMENT_NAME=gpt-4
-   
-   # Azure Speech
-   AZURE_SPEECH_KEY=your-azure-speech-key
-   AZURE_SPEECH_REGION=eastus
+
+   # Performance Settings
+   TARGET_RESPONSE_TIME_MS=500
+   ENABLE_PERFORMANCE_MONITORING=true
    ```
 
-3. **Database Setup:**
+4. **Database Setup:**
    ```bash
    # Start MongoDB (if running locally)
    mongod
-   
+
    # Seed database with sample data
    npm run seed
    ```
 
-4. **Start the server:**
+5. **Start the Server:**
    ```bash
-   # Development mode
+   # Development mode with real-time monitoring
    npm run dev
-   
+
    # Production mode
    npm start
    ```
 
-## 📚 API Documentation
+## 🧪 Testing the System
 
-### Authentication Endpoints
+Run the comprehensive test suite to validate performance:
 
-| Method | Endpoint | Description | Access |
-|--------|----------|-------------|---------|
-| POST | `/api/auth/register` | Register new user | Public |
-| POST | `/api/auth/login` | User login | Public |
-| GET | `/api/auth/me` | Get current user | Private |
-| PUT | `/api/auth/profile` | Update profile | Private |
-| PUT | `/api/auth/password` | Change password | Private |
-| POST | `/api/auth/logout` | User logout | Private |
-
-### Lead Management Endpoints
-
-| Method | Endpoint | Description | Access |
-|--------|----------|-------------|---------|
-| GET | `/api/leads` | Get all leads (filtered/paginated) | Private |
-| GET | `/api/leads/qualified` | Get qualified leads (60%+ score) | Private |
-| GET | `/api/leads/due` | Get leads due for calling | Private |
-| GET | `/api/leads/export` | Export leads (CSV/Excel) | Private |
-| GET | `/api/leads/:id` | Get single lead | Private |
-| POST | `/api/leads` | Create new lead | Private |
-| PUT | `/api/leads/:id` | Update lead | Private |
-| DELETE | `/api/leads/:id` | Delete lead | Manager/Admin |
-| POST | `/api/leads/:id/assign` | Assign lead to user | Manager/Admin |
-| POST | `/api/leads/:id/schedule` | Schedule next call | Private |
-| POST | `/api/leads/bulk` | Bulk operations | Manager/Admin |
-
-### Call Management Endpoints
-
-| Method | Endpoint | Description | Access |
-|--------|----------|-------------|---------|
-| GET | `/api/calls` | Get all calls (filtered/paginated) | Private |
-| GET | `/api/calls/active` | Get active calls | Private |
-| GET | `/api/calls/analytics` | Get call analytics | Private |
-| GET | `/api/calls/:id` | Get single call | Private |
-| GET | `/api/calls/:id/transcript` | Get call transcript | Private |
-| POST | `/api/calls/initiate` | Initiate new call | Private |
-| POST | `/api/calls/:id/end` | End active call | Private |
-| PUT | `/api/calls/:id/notes` | Update call notes | Private |
-| POST | `/api/calls/:id/qualification` | Update qualification data | Private |
-| DELETE | `/api/calls/:id` | Delete call record | Admin |
-
-### Metrics Endpoints
-
-| Method | Endpoint | Description | Access |
-|--------|----------|-------------|---------|
-| GET | `/api/metrics/realtime` | Get real-time metrics | Private |
-| GET | `/api/metrics/dashboard` | Get dashboard metrics | Private |
-| GET | `/api/metrics/performance` | Get performance chart data | Private |
-| GET | `/api/metrics/calls` | Get call metrics | Private |
-| GET | `/api/metrics/leads` | Get lead metrics | Private |
-
-### Admin Endpoints
-
-| Method | Endpoint | Description | Access |
-|--------|----------|-------------|---------|
-| GET | `/api/admin/dashboard` | Get admin dashboard data | Admin |
-| GET | `/api/admin/users` | Get all users | Admin |
-| PUT | `/api/admin/users/:id/role` | Update user role | Admin |
-| PUT | `/api/admin/users/:id/status` | Update user status | Admin |
-| GET | `/api/admin/system/health` | Get system health | Admin |
-| GET | `/api/admin/calls/overview` | Get calls overview | Admin |
-| POST | `/api/admin/system/backup` | Trigger backup | Admin |
-
-### Webhook Endpoints
-
-| Method | Endpoint | Description | Access |
-|--------|----------|-------------|---------|
-| POST | `/api/webhooks/twilio/voice` | Twilio voice webhook | Public |
-| POST | `/api/webhooks/twilio/status` | Twilio status webhook | Public |
-| POST | `/api/webhooks/twilio/recording` | Twilio recording webhook | Public |
-
-## 🔐 Authentication
-
-The API uses JWT (JSON Web Tokens) for authentication. Include the token in the Authorization header:
-
-```
-Authorization: Bearer <your-jwt-token>
+```bash
+node test-realtime-system.js
 ```
 
-## 👥 User Roles
+The test suite validates:
+- ✅ API configurations
+- ⚡ Response time targets
+- 🤖 AI conversation quality
+- 🔊 Speech service performance
+- 🔄 End-to-end conversation flow
+- 🛑 Interruption handling
 
-- **admin**: Full system access, user management
-- **manager**: Lead and call management, team oversight
-- **rep**: Assigned leads and calls only
-- **user**: Basic access
+## 📊 Performance Monitoring
 
-## 📊 Real-time Features
+### Real-time Metrics Dashboard
+Access performance metrics at:
+- **Health Check**: `GET /health`
+- **Global Performance**: `GET /api/calls/performance/global`
+- **Individual Call Metrics**: `GET /api/calls/:id/metrics`
 
-The backend provides real-time updates via Socket.IO for:
+### WebSocket Events
+The system emits real-time events for monitoring:
+```javascript
+socket.on('call:started', (data) => { /* Call initiated */ });
+socket.on('call:update', (data) => { /* Real-time updates */ });
+socket.on('call:interrupted', (data) => { /* User interruption */ });
+socket.on('performance:stats', (data) => { /* Performance metrics */ });
+```
 
-- Live call monitoring
-- Lead qualification updates
-- System metrics
-- Notifications
+## 🔧 API Endpoints
 
-Connect to the WebSocket at: `ws://localhost:3000`
+### Call Management
+```
+POST   /api/calls/initiate          # Start new call
+GET    /api/calls/active            # Get active calls + metrics
+GET    /api/calls/:id               # Get call details + real-time data
+POST   /api/calls/:id/end           # End active call
+GET    /api/calls/:id/transcript    # Get conversation transcript
+GET    /api/calls/:id/metrics       # Get call performance metrics
+```
 
-## 🔧 Configuration
+### Real-time Webhooks
+```
+POST   /api/webhooks/twilio/voice   # Twilio voice events
+POST   /api/webhooks/twilio/status  # Call status updates
+POST   /api/webhooks/twilio/recording  # Recording webhooks
+```
 
-### Twilio Setup
-1. Create Twilio account and get credentials
-2. Purchase a phone number
-3. Configure webhooks to point to your backend
+### Performance Monitoring
+```
+GET    /api/calls/analytics         # Call analytics + performance
+GET    /api/calls/performance/global  # Global performance stats
+GET    /health                      # System health + service status
+```
 
-### Azure OpenAI Setup
-1. Create Azure OpenAI resource
-2. Deploy GPT-4 model
-3. Get endpoint and API key
+## 🎯 Conversation Flow
 
-### Azure Speech Setup
-1. Create Speech Services resource
-2. Get subscription key and region
+```
+📞 Call Initiated
+    ↓
+🎤 User Speaks → 🤖 AI Processes → 🔊 AI Responds
+    ↓              (≤ 200ms)         (≤ 150ms)
+📝 Whisper STT                   ElevenLabs TTS
+   (≤ 150ms)                         ↓
+    ↓                          📞 Audio Played
+🧠 GPT-4o mini                       ↓
+   Streaming                    🔄 Repeat Cycle
+```
 
-## 🚀 Deployment
+### Interruption Handling
+- **Real-time Detection**: Audio monitoring detects user speech during AI response
+- **Immediate Stop**: AI speech stops instantly
+- **Context Preservation**: Conversation context maintained
+- **Natural Flow**: AI acknowledges interruption and continues naturally
 
-### Environment Variables for Production
+## 📈 Performance Optimization
+
+### Configuration Options
+```env
+# Audio Processing
+AUDIO_CHUNK_SIZE=8000              # ~500ms chunks
+TTS_OPTIMIZE_LATENCY=4             # Maximum ElevenLabs optimization
+STT_LANGUAGE=en                    # Pre-specify language for speed
+
+# Real-time Features
+TARGET_RESPONSE_TIME_MS=500        # Performance target
+ENABLE_PERFORMANCE_MONITORING=true # Track all metrics
+CLEANUP_INTERVAL_MINUTES=60        # Resource cleanup frequency
+```
+
+### Monitoring Alerts
+The system automatically logs warnings when:
+- Response times exceed 500ms
+- API calls fail or timeout
+- Memory/resource usage is high
+- Service configurations are invalid
+
+## 🚨 Error Handling & Fallbacks
+
+### AI Service Fallbacks
+- **Primary**: GPT-4o mini streaming
+- **Fallback**: Simple pre-defined responses
+- **Error Recovery**: Automatic retry with exponential backoff
+
+### Speech Service Fallbacks  
+- **TTS Primary**: ElevenLabs optimized
+- **TTS Fallback**: Twilio's built-in TTS
+- **STT Primary**: OpenAI Whisper
+- **STT Fallback**: Twilio's speech recognition
+
+## 🔐 Security & Rate Limiting
+
+- **JWT Authentication**: All API endpoints protected
+- **Rate Limiting**: 100 requests per 15 minutes per IP
+- **Webhook Validation**: Twilio signature verification
+- **Data Encryption**: All sensitive data encrypted at rest
+- **CORS Protection**: Configurable origin restrictions
+
+## 📝 Logging & Debugging
+
+### Log Levels
+```bash
+# Development
+LOG_LEVEL=debug VERBOSE_LOGGING=true npm run dev
+
+# Production  
+LOG_LEVEL=info npm start
+```
+
+### Log Files
+- `logs/combined.log` - All application logs
+- `logs/error.log` - Error logs only
+- Console output includes real-time performance metrics
+
+## 🚀 Production Deployment
+
+### Required Environment Variables
 ```env
 NODE_ENV=production
 PORT=3000
-MONGODB_URI=mongodb+srv://username:password@cluster.mongodb.net/neuorial
-JWT_SECRET=your-production-jwt-secret
-# ... other production credentials
+MONGODB_URI=mongodb://your-production-mongo
+API_BASE_URL=https://your-domain.com
 ```
 
-### Docker Deployment
-```bash
-# Build image
-docker build -t neuorial-backend .
+### Performance Monitoring
+- Enable `ENABLE_PERFORMANCE_MONITORING=true`
+- Monitor `/health` endpoint for service status
+- Set up alerts for response times > 500ms
 
-# Run container
-docker run -p 3000:3000 --env-file .env neuorial-backend
-```
+### Scaling Considerations
+- Horizontal scaling supported via stateless design
+- Redis recommended for session storage in multi-instance deployments
+- Load balancer should support WebSocket upgrades
 
-## 📝 Sample Data
+## 🤝 Contributing
 
-Run the seed script to populate the database with sample data:
+1. Fork the repository
+2. Create feature branch: `git checkout -b feature/amazing-feature`
+3. Run tests: `node test-realtime-system.js`
+4. Ensure all tests pass and performance targets are met
+5. Commit changes: `git commit -m 'Add amazing feature'`
+6. Push to branch: `git push origin feature/amazing-feature`
+7. Submit pull request
 
-```bash
-npm run seed
-```
+## 📄 License
 
-This creates:
-- Admin user: `admin@neuorial.com` / `Admin123!`
-- Manager: `manager@neuorial.com` / `Manager123!`
-- Sales reps: `rep1@neuorial.com` / `Rep123!`
-- Sample leads and call records
+This project is licensed under the MIT License - see the LICENSE file for details.
 
-## 🔍 Testing
+---
 
-```bash
-# Run tests
-npm test
-
-# Test specific endpoint
-curl -X GET http://localhost:3000/health
-```
-
-## 📋 Monitoring
-
-- Health check: `GET /health`
-- Logs: `./logs/combined.log` and `./logs/error.log`
-- Real-time metrics via Socket.IO
-
-## 🤝 Integration with Frontend
-
-The backend is designed to work seamlessly with the React frontend. Key integration points:
-
-1. **Authentication**: JWT tokens for secure API access
-2. **Real-time Updates**: Socket.IO for live dashboard updates
-3. **Data Synchronization**: RESTful APIs for all CRUD operations
-4. **File Exports**: Direct download endpoints for CSV/Excel exports
-
-## 🛡️ Security Features
-
-- Helmet.js for security headers
-- Rate limiting to prevent abuse
-- Input validation and sanitization
-- JWT token expiration
-- Role-based access control
-- Secure password hashing with bcrypt
-
-## 📞 Call Flow
-
-1. **Initiate Call**: POST to `/api/calls/initiate`
-2. **Twilio Webhook**: Receives call events
-3. **AI Processing**: Azure OpenAI generates responses
-4. **Speech Conversion**: Azure Speech Services for TTS/STT
-5. **Real-time Updates**: Socket.IO broadcasts call status
-6. **Call Completion**: Automatic scoring and lead updates
-
-## 🔧 Troubleshooting
-
-### Common Issues
-
-1. **MongoDB Connection Failed**
-   - Check MongoDB is running
-   - Verify connection string in `.env`
-
-2. **Twilio Webhooks Not Working**
-   - Ensure webhook URLs are publicly accessible
-   - Check Twilio console for webhook errors
-
-3. **Azure Services Failing**
-   - Verify API keys and endpoints
-   - Check Azure service quotas
-
-### Debug Mode
-Set `LOG_LEVEL=debug` in `.env` for detailed logging.
-
-## 📈 Performance
-
-- MongoDB indexes for optimized queries
-- Connection pooling for database efficiency
-- Compression middleware for reduced bandwidth
-- Efficient aggregation pipelines for analytics
-
-## 🔄 Data Flow
-
-```
-Frontend → API → Database
-    ↓
-Twilio ← Webhooks ← AI Services
-    ↓
-Real-time Updates → Socket.IO → Frontend
-```
+**🎯 Performance First**: This system is optimized for real-time human-like conversations with a 500ms response time target. Every component is designed for speed and reliability.

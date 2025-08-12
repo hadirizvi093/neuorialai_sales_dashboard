@@ -1,33 +1,32 @@
-const axios = require('axios');
+const OpenAI = require('openai');
 const logger = require('../utils/logger');
 
 class AIService {
   constructor() {
-    this.endpoint = process.env.AZURE_OPENAI_ENDPOINT;
-    this.apiKey = process.env.AZURE_OPENAI_API_KEY;
-    this.deploymentName = process.env.AZURE_OPENAI_DEPLOYMENT_NAME;
-    this.apiVersion = process.env.AZURE_OPENAI_API_VERSION;
-    
-    this.client = axios.create({
-      baseURL: `${this.endpoint}/openai/deployments/${this.deploymentName}`,
-      headers: {
-        'api-key': this.apiKey,
-        'Content-Type': 'application/json'
-      },
-      timeout: 30000
+    this.client = new OpenAI({
+      apiKey: process.env.OPENAI_API_KEY
     });
+    this.model = 'gpt-4o-mini';
+    
+    // Real-time optimization settings
+    this.streamingEnabled = true;
+    this.maxTokens = 150; // Reduced for faster responses
+    this.temperature = 0.7;
+    this.conversationBuffer = new Map(); // Store conversation context by call ID
   }
 
   /**
-   * Generate greeting message for a lead
+   * Generate greeting message for a lead with streaming support
    * @param {Object} lead - Lead object
+   * @param {string} callId - Call ID for context tracking
    * @returns {Promise<string>} Greeting message
    */
-  async generateGreeting(lead) {
+  async generateGreeting(lead, callId) {
     try {
       const prompt = this.buildGreetingPrompt(lead);
       
-      const response = await this.client.post(`/chat/completions?api-version=${this.apiVersion}`, {
+      const completion = await this.client.chat.completions.create({
+        model: this.model,
         messages: [
           {
             role: 'system',
@@ -38,14 +37,23 @@ class AIService {
             content: prompt
           }
         ],
-        max_tokens: 150,
-        temperature: 0.7,
-        top_p: 0.9
+        max_tokens: this.maxTokens,
+        temperature: this.temperature,
+        stream: false // Keep greeting simple and fast
       });
 
-      const greeting = response.data.choices[0].message.content.trim();
-      logger.info(`AI greeting generated for lead: ${lead.name}`);
+      const greeting = completion.choices[0].message.content.trim();
       
+      // Initialize conversation buffer for this call
+      this.conversationBuffer.set(callId, [{
+        role: 'system',
+        content: this.getSystemPrompt()
+      }, {
+        role: 'assistant',
+        content: greeting
+      }]);
+
+      logger.info(`AI greeting generated for lead: ${lead.name} (${callId})`);
       return greeting;
     } catch (error) {
       logger.error('AI greeting generation error:', error);
@@ -54,20 +62,38 @@ class AIService {
   }
 
   /**
-   * Generate AI response during conversation
-   * @param {Array} conversation - Array of conversation messages
+   * Generate AI response with streaming for real-time conversation
+   * @param {string} userMessage - User's message
+   * @param {string} callId - Call ID for context
    * @param {Object} lead - Lead object
-   * @returns {Promise<Object>} AI response with message and qualification data
+   * @param {Function} onStream - Callback for streaming chunks
+   * @returns {Promise<Object>} AI response with qualification data
    */
-  async generateResponse(conversation, lead) {
+  async generateStreamingResponse(userMessage, callId, lead, onStream) {
     try {
-      const messages = this.buildConversationMessages(conversation, lead);
+      // Get conversation history
+      let messages = this.conversationBuffer.get(callId) || [
+        { role: 'system', content: this.getSystemPrompt() }
+      ];
       
-      const response = await this.client.post(`/chat/completions?api-version=${this.apiVersion}`, {
-        messages,
-        max_tokens: 200,
-        temperature: 0.7,
-        top_p: 0.9,
+      // Add user message
+      messages.push({ role: 'user', content: userMessage });
+      
+      // Keep only last 10 messages to maintain context while staying fast
+      if (messages.length > 11) { // Keep system prompt + 10 messages
+        messages = [messages[0]].concat(messages.slice(-10));
+      }
+
+      let fullResponse = '';
+      let qualificationScore = undefined;
+      let shouldEndCall = false;
+
+      const stream = await this.client.chat.completions.create({
+        model: this.model,
+        messages: messages,
+        max_tokens: this.maxTokens,
+        temperature: this.temperature,
+        stream: true,
         functions: [
           {
             name: 'update_qualification_score',
@@ -95,45 +121,162 @@ class AIService {
         function_call: 'auto'
       });
 
-      const choice = response.data.choices[0];
-      let aiResponse = {
-        message: choice.message.content?.trim() || '',
-        qualificationScore: undefined,
-        shouldEndCall: false
-      };
+      for await (const chunk of stream) {
+        const delta = chunk.choices[0]?.delta;
+        
+        if (delta?.content) {
+          fullResponse += delta.content;
+          if (onStream) {
+            onStream(delta.content, false); // Send streaming chunk
+          }
+        }
 
-      // Handle function calls for qualification scoring
-      if (choice.message.function_call) {
-        try {
-          const functionArgs = JSON.parse(choice.message.function_call.arguments);
-          aiResponse.qualificationScore = functionArgs.score;
-          aiResponse.shouldEndCall = functionArgs.shouldEndCall || false;
-          aiResponse.reasoning = functionArgs.reasoning;
-        } catch (parseError) {
-          logger.error('Function call parsing error:', parseError);
+        if (delta?.function_call) {
+          try {
+            const functionArgs = JSON.parse(delta.function_call.arguments || '{}');
+            qualificationScore = functionArgs.score;
+            shouldEndCall = functionArgs.shouldEndCall || false;
+          } catch (parseError) {
+            logger.error('Function call parsing error:', parseError);
+          }
+        }
+
+        // Check for completion
+        if (chunk.choices[0]?.finish_reason === 'stop' || chunk.choices[0]?.finish_reason === 'function_call') {
+          break;
         }
       }
 
-      // If no message content, generate a fallback
-      if (!aiResponse.message) {
-        aiResponse.message = this.getFallbackResponse();
+      // Update conversation buffer
+      messages.push({ role: 'assistant', content: fullResponse });
+      this.conversationBuffer.set(callId, messages);
+
+      const aiResponse = {
+        message: fullResponse || this.getFallbackResponse(),
+        qualificationScore,
+        shouldEndCall,
+        isComplete: true
+      };
+
+      if (onStream) {
+        onStream(null, true, aiResponse); // Signal completion
       }
 
-      logger.info(`AI response generated with score: ${aiResponse.qualificationScore}`);
-      
+      logger.info(`AI streaming response generated for call ${callId}, score: ${qualificationScore}`);
       return aiResponse;
+      
     } catch (error) {
-      logger.error('AI response generation error:', error);
-      return {
+      logger.error('AI streaming response error:', error);
+      const fallbackResponse = {
         message: this.getFallbackResponse(),
         qualificationScore: undefined,
-        shouldEndCall: false
+        shouldEndCall: false,
+        isComplete: true
       };
+      
+      if (onStream) {
+        onStream(null, true, fallbackResponse);
+      }
+      
+      return fallbackResponse;
     }
   }
 
   /**
-   * Analyze conversation sentiment
+   * Generate non-streaming response for compatibility
+   * @param {Array} conversation - Array of conversation messages
+   * @param {Object} lead - Lead object
+   * @returns {Promise<Object>} AI response with qualification data
+   */
+  async generateResponse(conversation, lead, callId = null) {
+    const userMessage = conversation[conversation.length - 1]?.message || '';
+    return this.generateStreamingResponse(userMessage, callId || 'default', lead);
+  }
+
+  /**
+   * Clear conversation buffer for a call
+   * @param {string} callId - Call ID to clear
+   */
+  clearConversationBuffer(callId) {
+    this.conversationBuffer.delete(callId);
+  }
+
+  /**
+   * Get conversation buffer size (for monitoring)
+   * @returns {number} Number of active conversations
+   */
+  getActiveConversationsCount() {
+    return this.conversationBuffer.size;
+  }
+
+  /**
+   * Build system prompt for AI agent (optimized for real-time)
+   * @returns {string} System prompt
+   */
+  getSystemPrompt() {
+    return `You are Sam, a professional AI sales agent for Neuorial. Your goal is to qualify leads through natural, conversational dialogue.
+
+Key objectives:
+1. Build rapport quickly and naturally
+2. Identify pain points (manual processes, inefficiencies)
+3. Qualify budget (minimum $10K annually)
+4. Determine timeline (1-6 months preferred)
+5. Confirm decision-making authority
+6. Schedule follow-up if qualified
+
+Conversation rules:
+- Keep responses under 25 words for real-time flow
+- Ask ONE question at a time
+- Listen actively and respond naturally
+- Don't sound robotic or pushy
+- Use their name occasionally
+- Handle interruptions gracefully
+
+Qualification scoring (call function when appropriate):
+- Budget discussion: 30 points
+- Timeline urgency: 25 points  
+- Decision maker: 20 points
+- Pain points: 15 points
+- Company fit: 10 points
+
+End call at 60+ score (qualified) or clear disqualification.`;
+  }
+
+  /**
+   * Build greeting prompt
+   * @param {Object} lead - Lead object
+   * @returns {string} Greeting prompt
+   */
+  buildGreetingPrompt(lead) {
+    return `Generate a warm, natural cold call opening for ${lead.name}${lead.company ? ' from ' + lead.company : ''}. 
+
+Requirements:
+- Introduce yourself as Sam from Neuorial
+- Mention AI automation solutions briefly
+- Ask if it's a good time for a 2-3 minute chat
+- Keep it conversational and under 20 words
+- Don't sound scripted or robotic`;
+  }
+
+  /**
+   * Get fallback greeting when AI fails
+   * @param {Object} lead - Lead object
+   * @returns {string} Fallback greeting
+   */
+  getFallbackGreeting(lead) {
+    return `Hi ${lead.name}, this is Sam from Neuorial. I'm calling about AI automation solutions that could help your business. Is this a good time for a quick chat?`;
+  }
+
+  /**
+   * Get fallback response when AI fails
+   * @returns {string} Fallback response
+   */
+  getFallbackResponse() {
+    return "I understand. Could you tell me more about your current challenges?";
+  }
+
+  /**
+   * Analyze conversation sentiment (kept for compatibility)
    * @param {Array} conversation - Conversation messages
    * @returns {Promise<Object>} Sentiment analysis
    */
@@ -144,167 +287,32 @@ class AIService {
         .map(msg => msg.message)
         .join(' ');
 
-      const response = await this.client.post(`/chat/completions?api-version=${this.apiVersion}`, {
+      if (!conversationText) {
+        return { sentiment: 'neutral', score: 0 };
+      }
+
+      const response = await this.client.chat.completions.create({
+        model: this.model,
         messages: [
           {
             role: 'system',
-            content: 'Analyze the sentiment of the following conversation. Respond with a JSON object containing "sentiment" (positive/neutral/negative) and "score" (-1 to 1).'
+            content: 'Analyze sentiment. Respond with JSON: {"sentiment": "positive/neutral/negative", "score": -1 to 1}'
           },
           {
             role: 'user',
             content: conversationText
           }
         ],
-        max_tokens: 100,
+        max_tokens: 50,
         temperature: 0.3
       });
 
-      const analysis = JSON.parse(response.data.choices[0].message.content);
+      const analysis = JSON.parse(response.choices[0].message.content);
       return analysis;
     } catch (error) {
       logger.error('Sentiment analysis error:', error);
       return { sentiment: 'neutral', score: 0 };
     }
-  }
-
-  /**
-   * Build system prompt for AI agent
-   * @returns {string} System prompt
-   */
-  getSystemPrompt() {
-    return `You are Sam, a professional AI sales agent for Neuorial, a company that provides AI automation solutions for businesses. Your goal is to qualify leads through natural conversation.
-
-Key objectives:
-1. Build rapport and establish trust
-2. Identify pain points related to manual processes, inefficiencies, or operational challenges
-3. Qualify budget (minimum $10K annual budget)
-4. Determine timeline (prefer 1-6 months)
-5. Confirm decision-making authority
-6. Schedule follow-up if qualified
-
-Conversation style:
-- Professional but friendly
-- Ask open-ended questions
-- Listen actively and respond to their specific needs
-- Don't be pushy - focus on understanding their business
-- Keep responses concise (1-2 sentences max)
-- Use their name when appropriate
-
-Qualification scoring:
-- Budget discussion: 30 points
-- Timeline urgency: 25 points  
-- Decision maker: 20 points
-- Pain points identified: 15 points
-- Company size/fit: 10 points
-
-Call the update_qualification_score function when you have enough information to score the lead. End the call when you've either qualified them (60+ score) or determined they're not a fit.`;
-  }
-
-  /**
-   * Build greeting prompt
-   * @param {Object} lead - Lead object
-   * @returns {string} Greeting prompt
-   */
-  buildGreetingPrompt(lead) {
-    return `Generate a professional cold call opening for:
-Name: ${lead.name}
-Company: ${lead.company || 'their business'}
-Industry: ${lead.industry || 'unknown'}
-
-The greeting should:
-- Introduce yourself as Sam from Neuorial
-- Mention you're calling about AI automation solutions
-- Ask if it's a good time to chat (2-3 minutes)
-- Be warm but respectful of their time
-- Keep it under 30 words`;
-  }
-
-  /**
-   * Build conversation messages for AI context
-   * @param {Array} conversation - Conversation history
-   * @param {Object} lead - Lead object
-   * @returns {Array} Formatted messages for AI
-   */
-  buildConversationMessages(conversation, lead) {
-    const messages = [
-      {
-        role: 'system',
-        content: this.getSystemPrompt()
-      },
-      {
-        role: 'user',
-        content: `Lead context: ${lead.name} from ${lead.company || 'unknown company'}, Industry: ${lead.industry || 'unknown'}`
-      }
-    ];
-
-    // Add conversation history
-    conversation.forEach(msg => {
-      messages.push({
-        role: msg.speaker === 'ai' ? 'assistant' : 'user',
-        content: msg.message
-      });
-    });
-
-    return messages;
-  }
-
-  /**
-   * Get fallback greeting when AI fails
-   * @param {Object} lead - Lead object
-   * @returns {string} Fallback greeting
-   */
-  getFallbackGreeting(lead) {
-    return `Hi ${lead.name}, this is Sam from Neuorial. I'm calling to discuss how AI automation could help streamline your business operations. Do you have a couple of minutes to chat?`;
-  }
-
-  /**
-   * Get fallback response when AI fails
-   * @returns {string} Fallback response
-   */
-  getFallbackResponse() {
-    return "I understand. Could you tell me more about your current business challenges?";
-  }
-
-  /**
-   * Calculate qualification score based on conversation
-   * @param {Array} conversation - Conversation messages
-   * @returns {number} Qualification score 0-100
-   */
-  calculateQualificationScore(conversation) {
-    let score = 0;
-    const conversationText = conversation.map(msg => msg.message.toLowerCase()).join(' ');
-
-    // Budget indicators (30 points)
-    const budgetKeywords = ['budget', 'cost', 'price', 'invest', 'spend', 'afford', 'thousand', 'million'];
-    if (budgetKeywords.some(keyword => conversationText.includes(keyword))) {
-      score += 30;
-    }
-
-    // Timeline indicators (25 points)
-    const timelineKeywords = ['soon', 'immediately', 'month', 'quarter', 'year', 'timeline', 'when', 'urgent'];
-    if (timelineKeywords.some(keyword => conversationText.includes(keyword))) {
-      score += 25;
-    }
-
-    // Decision maker indicators (20 points)
-    const decisionKeywords = ['decision', 'decide', 'approve', 'authorize', 'ceo', 'owner', 'manager', 'director'];
-    if (decisionKeywords.some(keyword => conversationText.includes(keyword))) {
-      score += 20;
-    }
-
-    // Pain point indicators (15 points)
-    const painKeywords = ['problem', 'issue', 'challenge', 'difficult', 'manual', 'inefficient', 'time-consuming'];
-    if (painKeywords.some(keyword => conversationText.includes(keyword))) {
-      score += 15;
-    }
-
-    // Company size indicators (10 points)
-    const sizeKeywords = ['employees', 'team', 'staff', 'large', 'growing', 'expanding'];
-    if (sizeKeywords.some(keyword => conversationText.includes(keyword))) {
-      score += 10;
-    }
-
-    return Math.min(100, score);
   }
 }
 
